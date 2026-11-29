@@ -16,9 +16,13 @@ def retrieve_legal_context(
     question: str,
     lang: str,
     explicit_articles: list[int],
+    query_emb = None
 ) -> tuple[list[str], list[str], list[float]]:
 
-    q_vec = retriever.encode(question, normalize_embeddings=True).tolist()
+    if query_emb is None:
+        q_vec = retriever.encode(question, normalize_embeddings=True).tolist()
+    else:
+        q_vec = query_emb
     lang_condition = FieldCondition(key="language", match=MatchValue(value=lang))
 
     semantic_hits = qdrant_client.query_points(

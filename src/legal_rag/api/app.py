@@ -6,7 +6,6 @@ import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -131,8 +130,9 @@ def get_production_prompt(lang: str) -> ChatPromptTemplate:
 @app.post("/ask", response_model=AskResponse)
 async def ask_question(request: AskRequest):
     req_start_time = time.time()
-
+    t0 = time.perf_counter()
     query_emb = rag_state["retriever"].encode(request.question)
+    t1 = time.perf_counter()
     baseline = rag_state["baseline_emb"]
     cosine_sim = np.dot(baseline, query_emb) / (
         np.linalg.norm(baseline) * np.linalg.norm(query_emb)
@@ -149,7 +149,9 @@ async def ask_question(request: AskRequest):
             question=request.question,
             lang=lang,
             explicit_articles=explicit_articles,
+            query_emb=query_emb
         )
+        t2 = time.perf_counter()
         qdrant_error = None
     except Exception as e: # noqa: BLE001
         logger.error(f"Vector retrieval failed: {e}")
@@ -200,6 +202,7 @@ async def ask_question(request: AskRequest):
             {"context": context_str, "question": request.question},
             config=trace_config,
         )
+        t3 = time.perf_counter()
         if hasattr(res, "response_metadata") and "token_usage" in res.response_metadata:
             usage = res.response_metadata["token_usage"]
             INPUT_TOKENS.inc(usage.get("prompt_tokens", 0))
@@ -207,7 +210,7 @@ async def ask_question(request: AskRequest):
 
         logger.info(f"JSON request completed in {time.time() - req_start_time:.2f}s")
         logger.info(f"Langfuse Trace ID: {handler.last_trace_id}")
-
+        logger.info(f"TIMING encode={t1-t0:.2f}s retrieval={t2-t1:.2f}s llm={t3-t2:.2f}s total={t3-t0:.2f}s")
         is_llm_refusal = res.content.strip().startswith(("I apologize", "أعتذر"))
         final_sources = [] if is_llm_refusal else list(sources)
 
