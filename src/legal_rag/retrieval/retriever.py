@@ -50,7 +50,7 @@ def retrieve_legal_context(
             limit=len(explicit_articles),
         ).points
     contexts = []
-    sources = set()
+    sources = {}
     seen_ids = set()
 
     for hit in explicit_hits + semantic_hits:
@@ -69,7 +69,7 @@ def retrieve_legal_context(
                 else f"Article {hit.payload.get('article_number')}"
             )
             contexts.append(f"[{source_name}]\n{content}")
-            sources.add(source_name)
+            sources[source_name] = True
             logger.debug(f"Retrieved: {source_name} (Score: {hit.score:.3f})")
         else:
             logger.warning(

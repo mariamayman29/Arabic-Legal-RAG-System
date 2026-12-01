@@ -6,6 +6,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+import asyncio
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -22,6 +23,7 @@ from legal_rag.retrieval.retriever import COLLECTION_NAME, retrieve_legal_contex
 from legal_rag.utils.config import settings
 from legal_rag.utils.helper import detect_language, extract_article_numbers
 from legal_rag.utils.logging_config import configure_logging
+from legal_rag.utils.redaction import redact_pii, redact_stream
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -54,14 +56,6 @@ Mandatory Constraints:
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent
 QDRANT_PATH = str(BASE_DIR / "data" / "qdrant_db")
-
-def redact_pii(text: str) -> str:
-    text = re.sub(
-        r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", "[REDACTED EMAIL]", text
-    )
-    text = re.sub(r"(?:\+20|0)?1[0125]\d{8}", "[REDACTED PHONE]", text)
-    return text
-
 
 rag_state = {}
 
@@ -178,17 +172,35 @@ async def ask_question(request: AskRequest):
 
     if request.stream:
 
+        async def raw_chunks():
+            async for chunk in chain.astream(
+                {"context": context_str, "question": request.question},
+                config=trace_config,
+            ):
+                if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
+                    INPUT_TOKENS.inc(chunk.usage_metadata.get("input_tokens", 0))
+                    OUTPUT_TOKENS.inc(chunk.usage_metadata.get("output_tokens", 0))
+                yield chunk.content
+
         async def token_generator():
+            full_response = ""
+
+            async def collecting():
+                nonlocal full_response
+                async for piece in raw_chunks():
+                    full_response += piece
+                    yield piece
+
             try:
-                async for chunk in chain.astream(
-                    {"context": context_str, "question": request.question},
-                    config=trace_config,
-                ):
-                    if hasattr(chunk, "usage_metadata") and chunk.usage_metadata:
-                        INPUT_TOKENS.inc(chunk.usage_metadata.get("input_tokens", 0))
-                        OUTPUT_TOKENS.inc(chunk.usage_metadata.get("output_tokens", 0))
-                    yield chunk.content
-            except Exception as e: # noqa: BLE001
+                async for safe_text in redact_stream(collecting()):
+                    yield safe_text
+
+                is_refusal = full_response.strip().startswith(
+                    ("I apologize", "أعتذر")
+                )
+                if sources and not is_refusal:
+                    yield "\n\nSources: " + ", ".join(sources)
+            except Exception as e:  # noqa: BLE001
                 logger.error(f"Streaming failed: {e}")
                 yield "\n[Error: Upstream language model failed]"
             finally:
