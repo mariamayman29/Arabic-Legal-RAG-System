@@ -42,7 +42,11 @@ curl -X POST http://localhost:8000/ask \
   -d '{"question": "ما هي شروط صحة العقد؟", "stream": false}'
 ```
 
-Health check: `POST/ask` is the main endpoint; `GET /health` reports index status; `GET /metrics` exposes Prometheus metrics.
+Endpoints:
+
+- `POST /ask`: ask a question (set `"stream": true` for a streamed answer)
+- `GET /health`: reports whether the index is loaded and how many documents it holds
+- `GET /metrics`: Prometheus metrics (token counters)
 
 ### Rebuilding the image from source
 
